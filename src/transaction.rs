@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::{Serialize, Serializer, ser::SerializeStruct};
 
 #[derive(Debug, Serialize, Clone)]
@@ -11,6 +13,12 @@ pub struct Transaction {
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
 pub struct Txid(pub [u8; 32]);
+
+impl fmt::Display for Txid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", hex::encode(self.0))
+    }
+}
 
 impl Serialize for Txid {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -85,3 +93,9 @@ pub struct Output {
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
 pub struct UtxoKey(pub Txid, pub u32);
+
+impl fmt::Display for UtxoKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.0, self.1)
+    }
+}

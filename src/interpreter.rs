@@ -81,7 +81,7 @@ impl ScriptInterpreter {
         }
     }
 
-    fn execute_script(&mut self, tokens: &Vec<Token>) -> Result<Vec<u8>, ScriptError> {
+    fn execute_script(&mut self, tokens: &Vec<Token>) -> Result<Vec<u8>, Box<dyn Error>> {
         for token in tokens {
             match token {
                 Token::OpCode(op_code) => {
@@ -97,7 +97,7 @@ impl ScriptInterpreter {
     }
 
     // Full opcodes: https://opcodeexplained.com/opcodes/
-    fn execute_code(&mut self, op_code: &OpCode) -> Result<(), ScriptError> {
+    fn execute_code(&mut self, op_code: &OpCode) -> Result<(), Box<dyn Error>> {
         // Need to check if no parent is false to proceed with execution.
         if !CONDITIONAL_CODES.contains(op_code) && self.condition_stack.iter().any(|x| *x == false)
         {
@@ -112,7 +112,10 @@ impl ScriptInterpreter {
             | OP_PUSHBYTES_65 | OP_PUSHBYTES_71 => {}
             OP_IF => {
                 if self.stack.is_empty() {
-                    return Err(InvalidScript(op_code.clone(), "stack is empty".to_string()));
+                    return Err(Box::new(InvalidScript(
+                        op_code.clone(),
+                        "stack is empty".to_string(),
+                    )));
                 }
                 let top = self.stack.pop().unwrap();
                 if top == ZERO_BYTES {
@@ -124,31 +127,43 @@ impl ScriptInterpreter {
                 }
             }
             OP_ELSE => {
+                if self.condition_stack.is_empty() {
+                    return Err(Box::new(InvalidScript(
+                        op_code.clone(),
+                        "stack is empty".to_string(),
+                    )));
+                }
                 let top = self.condition_stack.pop().unwrap();
                 self.condition_stack.push(!top); // Flip the top
             }
             OP_ENDIF => {
+                if self.condition_stack.is_empty() {
+                    return Err(Box::new(InvalidScript(
+                        op_code.clone(),
+                        "stack is empty".to_string(),
+                    )));
+                }
                 self.condition_stack.pop();
             }
             OP_EQUALVERIFY => {
                 if self.stack.len() < 2 {
-                    return Err(InvalidScript(
+                    return Err(Box::new(InvalidScript(
                         op_code.clone(),
                         "stack size less than 2".to_string(),
-                    ));
+                    )));
                 }
                 let a = self.stack.pop().unwrap();
                 let b = self.stack.pop().unwrap();
                 if a != b {
-                    return Err(RunFailure(op_code.clone(), "".to_string()));
+                    return Err(Box::new(RunFailure(op_code.clone(), "".to_string())));
                 }
             }
             OP_CHECKSIG => {
                 if self.stack.len() < 2 {
-                    return Err(InvalidScript(
+                    return Err(Box::new(InvalidScript(
                         op_code.clone(),
                         "stack size less than 2".to_string(),
-                    ));
+                    )));
                 }
                 let pubkey = self.stack.pop().unwrap();
                 let signature = self.stack.pop().unwrap();
@@ -158,25 +173,28 @@ impl ScriptInterpreter {
                         "transaction context is missing".to_string(),
                     )
                 })?;
-                let result = SignatureVerifier::verify(&context, &signature, &pubkey).unwrap();
+                let result = SignatureVerifier::verify(&context, &signature, &pubkey)?;
                 self.stack.push(u64::to_le_bytes(result as u64).to_vec());
             }
             OP_VERIFY => {
                 if self.stack.is_empty() {
-                    return Err(InvalidScript(op_code.clone(), "stack is empty".to_string()));
+                    return Err(Box::new(InvalidScript(
+                        op_code.clone(),
+                        "stack is empty".to_string(),
+                    )));
                 }
                 let a = self.stack.pop().unwrap();
                 let empty_string_bytes = hex::decode("").unwrap();
                 if a == empty_string_bytes || a == ZERO_BYTES {
-                    return Err(RunFailure(op_code.clone(), "".to_string()));
+                    return Err(Box::new(RunFailure(op_code.clone(), "".to_string())));
                 }
             }
             OP_ADD => {
                 if self.stack.len() < 2 {
-                    return Err(InvalidScript(
+                    return Err(Box::new(InvalidScript(
                         op_code.clone(),
                         "stack size less than 2".to_string(),
-                    ));
+                    )));
                 }
                 let a = u64::from_le_bytes(self.stack.pop().unwrap().try_into().unwrap());
                 let b = u64::from_le_bytes(self.stack.pop().unwrap().try_into().unwrap());
@@ -185,13 +203,19 @@ impl ScriptInterpreter {
             }
             OP_DUP => {
                 if self.stack.is_empty() {
-                    return Err(InvalidScript(op_code.clone(), "stack is empty".to_string()));
+                    return Err(Box::new(InvalidScript(
+                        op_code.clone(),
+                        "stack is empty".to_string(),
+                    )));
                 }
                 self.stack.push(self.stack.last().unwrap().clone());
             }
             OP_HASH160 => {
                 if self.stack.is_empty() {
-                    return Err(InvalidScript(op_code.clone(), "stack is empty".to_string()));
+                    return Err(Box::new(InvalidScript(
+                        op_code.clone(),
+                        "stack is empty".to_string(),
+                    )));
                 }
                 let bytes = self.stack.pop().unwrap();
                 let sha256_hash = Sha256::digest(bytes);
@@ -200,10 +224,10 @@ impl ScriptInterpreter {
             }
             OP_EQUAL => {
                 if self.stack.len() < 2 {
-                    return Err(InvalidScript(
+                    return Err(Box::new(InvalidScript(
                         op_code.clone(),
                         "stack size less than 2".to_string(),
-                    ));
+                    )));
                 }
                 let a = self.stack.pop().unwrap();
                 let b = self.stack.pop().unwrap();
@@ -315,8 +339,8 @@ mod test {
         let instr = vec![Token::OpCode(OP_1), Token::OpCode(OP_ADD)];
         let result = script_vm.execute_script(&instr);
         assert_eq!(
-            result.unwrap_err(),
-            ScriptError::InvalidScript(OP_ADD, "stack size less than 2".to_string())
+            result.unwrap_err().downcast_ref::<ScriptError>().unwrap(),
+            &ScriptError::InvalidScript(OP_ADD, "stack size less than 2".to_string())
         );
     }
 
@@ -384,8 +408,8 @@ mod test {
         ];
         let result = script_vm.execute_script(&instr);
         assert_eq!(
-            result.unwrap_err(),
-            ScriptError::RunFailure(OP_EQUALVERIFY, "".to_string())
+            result.unwrap_err().downcast_ref::<ScriptError>().unwrap(),
+            &ScriptError::RunFailure(OP_EQUALVERIFY, "".to_string())
         );
     }
 
@@ -404,16 +428,16 @@ mod test {
         ];
         let result = script_vm.execute_script(&instr);
         assert_eq!(
-            result.unwrap_err(),
-            ScriptError::RunFailure(OP_VERIFY, "".to_string())
+            result.unwrap_err().downcast_ref::<ScriptError>().unwrap(),
+            &ScriptError::RunFailure(OP_VERIFY, "".to_string())
         );
 
         let mut script_vm = ScriptInterpreter::new();
         let instr = vec![Token::OpCode(OP_0), Token::OpCode(OP_VERIFY)];
         let result = script_vm.execute_script(&instr);
         assert_eq!(
-            result.unwrap_err(),
-            ScriptError::RunFailure(OP_VERIFY, "".to_string())
+            result.unwrap_err().downcast_ref::<ScriptError>().unwrap(),
+            &ScriptError::RunFailure(OP_VERIFY, "".to_string())
         );
     }
 

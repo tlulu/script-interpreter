@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    error::Error,
     io::{self, Write},
 };
 
@@ -24,6 +25,12 @@ struct Signature {
     sighash: [u8; 1],
 }
 
+#[derive(thiserror::Error, Debug, PartialEq)]
+pub enum VerifierError {
+    #[error("missing transaction context for utxo_key: {0}")]
+    MissingContext(String),
+}
+
 impl SignatureVerifier {
     /// Verifies that the signature of a transaction is valid.
     /// The signature format is <DER> <SIGHASH>.
@@ -32,7 +39,7 @@ impl SignatureVerifier {
         context: &TransactionContext,
         sig_bytes: &Vec<u8>,
         pubkey_bytes: &Vec<u8>,
-    ) -> Result<bool, io::Error> {
+    ) -> Result<bool, Box<dyn Error>> {
         let Some(input) = context
             .tx
             .inputs
@@ -93,7 +100,7 @@ impl SignatureVerifier {
     fn build_txn_for_signature(
         context: &TransactionContext,
         target_input: &UtxoKey,
-    ) -> Result<Transaction, io::Error> {
+    ) -> Result<Transaction, VerifierError> {
         let version = context.tx.version;
         let mut inputs = context.tx.inputs.clone();
         let outputs = context.tx.outputs.clone();
@@ -101,15 +108,17 @@ impl SignatureVerifier {
         let transaction_id = context.tx.transaction_id.clone();
 
         // Set the script_sig fields to the output's script_pubkey.
-        inputs.iter_mut().for_each(|input| {
+        for input in inputs.iter_mut() {
             let utxo_key = input.to_utxo_key();
             if utxo_key == *target_input {
-                let output = context.prev_outputs.get(&utxo_key).unwrap();
+                let Some(output) = context.prev_outputs.get(&utxo_key) else {
+                    return Err(VerifierError::MissingContext(utxo_key.to_string()));
+                };
                 input.script_sig = output.script_pubkey.clone();
             } else {
                 input.script_sig = "".as_bytes().to_vec();
             }
-        });
+        }
 
         Ok(Transaction {
             transaction_id,
