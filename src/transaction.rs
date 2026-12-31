@@ -10,12 +10,16 @@ pub struct Transaction {
     pub inputs: Vec<Input>,
     pub outputs: Vec<Output>,
     pub lock_time: u32,
+    pub is_segwit: bool,
 }
 
 impl Transaction {
     fn txid(&self) -> Txid {
         let mut writer = Vec::new();
-        let _ = self.consensus_encode(&mut writer);
+        let _ = self.version.consensus_encode(&mut writer);
+        let _ = self.inputs.consensus_encode(&mut writer);
+        let _ = self.outputs.consensus_encode(&mut writer);
+        let _ = self.lock_time.consensus_encode(&mut writer);
         hash_raw_transaction(&writer)
     }
 }

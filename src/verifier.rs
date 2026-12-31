@@ -124,6 +124,7 @@ impl SignatureVerifier {
             inputs,
             outputs,
             lock_time,
+            is_segwit: false,
         })
     }
 }

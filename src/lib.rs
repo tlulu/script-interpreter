@@ -127,6 +127,7 @@ pub fn decode_to_tx(tx_hex: &str) -> Result<Transaction, Box<dyn Error>> {
             inputs: inputs,
             outputs: outputs,
             lock_time: lock_time,
+            is_segwit: true,
         };
         return Ok(tx);
     }
@@ -158,6 +159,7 @@ pub fn decode_to_tx(tx_hex: &str) -> Result<Transaction, Box<dyn Error>> {
         inputs: inputs,
         outputs: outputs,
         lock_time: lock_time,
+        is_segwit: false,
     })
 }
 
