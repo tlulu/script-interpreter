@@ -1,6 +1,6 @@
 use sha2::{Digest, Sha256};
 use std::error::Error;
-use std::io::{Error as IoError, Read};
+use std::io::{self, Error as IoError, Read};
 use transaction::{Amount, CompactSize, Input, Output, Transaction, Txid, Witness};
 
 mod encode;
@@ -75,63 +75,55 @@ pub(crate) fn hash_raw_transaction(transaction_bytes: &[u8]) -> Txid {
     Txid(hash2.into())
 }
 
-pub fn decode_to_tx(tx_hex: &str) -> Result<Transaction, Box<dyn Error>> {
+pub fn decode_tx(tx_hex: &str) -> Result<Transaction, Box<dyn Error>> {
     let tx_bytes = hex::decode(tx_hex).map_err(|e| format!("Hex decode error: {}", e))?;
     let mut bytes_slice = tx_bytes.as_slice();
     let version = read_u32(&mut bytes_slice)?;
 
+    // This is a marker in segwit transactions (always set to 0x00).
+    // input_count for legacy transactions.
     let input_count = read_compact_size(&mut bytes_slice)?.0;
-
-    if input_count == 0 {
-        // Transaction is segwit based on the marker field.
-        let flag = read_u8(&mut bytes_slice)?;
-
-        if flag != 0x01 {
-            // Return error
-            panic!("Unsupported flag {}", flag)
-        }
-
-        let input_count = read_compact_size(&mut bytes_slice)?.0;
-        let mut inputs: Vec<Input> = vec![];
-        for i in 0..input_count {
-            inputs.push(Input {
-                txid: read_txid(&mut bytes_slice)?,
-                vout: read_u32(&mut bytes_slice)?,
-                script_sig: read_script(&mut bytes_slice)?,
-                sequence: read_u32(&mut bytes_slice)?,
-                witness: Witness { content: vec![] },
-            });
-        }
-
-        let output_count = read_compact_size(&mut bytes_slice)?.0;
-        let mut outputs: Vec<Output> = vec![];
-        for i in 0..output_count {
-            outputs.push(Output {
-                amount: Amount(read_u64(&mut bytes_slice)?),
-                script_pubkey: read_script(&mut bytes_slice)?,
-            });
-        }
-
-        for i in 0..input_count {
-            let input = inputs.get_mut(i as usize).unwrap();
-            let stack_items_count = read_compact_size(&mut bytes_slice)?.0;
-            for s in 0..stack_items_count {
-                let script = read_script(&mut bytes_slice)?;
-                input.witness.content.push(script);
-            }
-        }
-
-        let lock_time = read_u32(&mut bytes_slice)?;
-        let tx = Transaction {
+    if input_count != 0 {
+        return Ok(Transaction {
             version: version,
-            inputs: inputs,
-            outputs: outputs,
-            lock_time: lock_time,
-            is_segwit: true,
-        };
-        return Ok(tx);
+            inputs: decode_inputs(&mut bytes_slice, input_count as usize)?,
+            outputs: decode_outputs(&mut bytes_slice)?,
+            lock_time: read_u32(&mut bytes_slice)?,
+            is_segwit: false,
+        });
+    }
+    // Transaction is segwit based on the marker field.
+    let flag = read_u8(&mut bytes_slice)?;
+    if flag != 0x01 {
+        panic!("Unsupported flag {}", flag) // TODO return error
     }
 
+    let input_count = read_compact_size(&mut bytes_slice)?.0;
+    let mut inputs = decode_inputs(&mut bytes_slice, input_count as usize)?;
+    let outputs = decode_outputs(&mut bytes_slice)?;
+
+    // Decode witness field
+    for i in 0..input_count {
+        let input = inputs.get_mut(i as usize).unwrap();
+        let stack_items_count = read_compact_size(&mut bytes_slice)?.0;
+        for s in 0..stack_items_count {
+            let script = read_script(&mut bytes_slice)?;
+            input.witness.content.push(script);
+        }
+    }
+
+    let lock_time = read_u32(&mut bytes_slice)?;
+    let tx = Transaction {
+        version: version,
+        inputs: inputs,
+        outputs: outputs,
+        lock_time: lock_time,
+        is_segwit: true,
+    };
+    Ok(tx)
+}
+
+fn decode_inputs(mut bytes_slice: &mut &[u8], input_count: usize) -> Result<Vec<Input>, io::Error> {
     let mut inputs: Vec<Input> = vec![];
     for i in 0..input_count {
         inputs.push(Input {
@@ -142,7 +134,10 @@ pub fn decode_to_tx(tx_hex: &str) -> Result<Transaction, Box<dyn Error>> {
             witness: Witness { content: vec![] },
         });
     }
+    Ok(inputs)
+}
 
+fn decode_outputs(mut bytes_slice: &mut &[u8]) -> Result<Vec<Output>, io::Error> {
     let output_count = read_compact_size(&mut bytes_slice)?.0;
     let mut outputs: Vec<Output> = vec![];
     for i in 0..output_count {
@@ -151,20 +146,11 @@ pub fn decode_to_tx(tx_hex: &str) -> Result<Transaction, Box<dyn Error>> {
             script_pubkey: read_script(&mut bytes_slice)?,
         });
     }
-
-    let lock_time = read_u32(&mut bytes_slice)?;
-
-    Ok(Transaction {
-        version: version,
-        inputs: inputs,
-        outputs: outputs,
-        lock_time: lock_time,
-        is_segwit: false,
-    })
+    Ok(outputs)
 }
 
 pub fn decode_to_json(tx_hex: &str) -> Result<String, Box<dyn Error>> {
-    let tx = decode_to_tx(tx_hex)?;
+    let tx = decode_tx(tx_hex)?;
     Ok(serde_json::to_string_pretty(&tx)?)
 }
 

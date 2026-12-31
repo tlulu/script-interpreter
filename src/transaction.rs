@@ -24,6 +24,7 @@ impl Transaction {
     }
 }
 
+/// Serialization format into JSON.
 impl Serialize for Transaction {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut transaction = serializer.serialize_struct("transaction", 5)?;
