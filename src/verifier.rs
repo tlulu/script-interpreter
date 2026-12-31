@@ -105,7 +105,6 @@ impl SignatureVerifier {
         let mut inputs = context.tx.inputs.clone();
         let outputs = context.tx.outputs.clone();
         let lock_time = context.tx.lock_time;
-        let transaction_id = context.tx.transaction_id.clone();
 
         // Set the script_sig fields to the output's script_pubkey.
         for input in inputs.iter_mut() {
@@ -121,7 +120,6 @@ impl SignatureVerifier {
         }
 
         Ok(Transaction {
-            transaction_id,
             version,
             inputs,
             outputs,

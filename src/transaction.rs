@@ -2,13 +2,34 @@ use std::fmt;
 
 use serde::{Serialize, Serializer, ser::SerializeStruct};
 
-#[derive(Debug, Serialize, Clone)]
+use crate::{encode::Encodable, hash_raw_transaction};
+
+#[derive(Debug, Clone)]
 pub struct Transaction {
-    pub transaction_id: Txid,
     pub version: u32,
     pub inputs: Vec<Input>,
     pub outputs: Vec<Output>,
     pub lock_time: u32,
+}
+
+impl Transaction {
+    fn txid(&self) -> Txid {
+        let mut writer = Vec::new();
+        let _ = self.consensus_encode(&mut writer);
+        hash_raw_transaction(&writer)
+    }
+}
+
+impl Serialize for Transaction {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut transaction = serializer.serialize_struct("transaction", 5)?;
+        transaction.serialize_field("transaction_id", &self.txid())?;
+        transaction.serialize_field("version", &self.version)?;
+        transaction.serialize_field("inputs", &self.inputs)?;
+        transaction.serialize_field("outputs", &self.outputs)?;
+        transaction.serialize_field("lock_time", &self.lock_time)?;
+        transaction.end()
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
@@ -30,10 +51,19 @@ impl Serialize for Txid {
 
 impl Serialize for Input {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut input = serializer.serialize_struct("input", 4)?;
+        let mut input = serializer.serialize_struct("input", 5)?;
         input.serialize_field("txid", &self.txid)?;
         input.serialize_field("vout", &self.vout)?;
         input.serialize_field("script_sig", &hex::encode(&self.script_sig))?;
+        if !self.witness.content.is_empty() {
+            let s: Vec<String> = self
+                .witness
+                .content
+                .iter()
+                .map(|w| hex::encode(w))
+                .collect();
+            input.serialize_field("txinwitness", &s)?;
+        }
         input.serialize_field("sequence", &self.sequence)?;
         input.end()
     }
@@ -75,12 +105,18 @@ pub struct Input {
     pub vout: u32,
     pub script_sig: Vec<u8>,
     pub sequence: u32,
+    pub witness: Witness,
 }
 
 impl Input {
     pub fn to_utxo_key(&self) -> UtxoKey {
         UtxoKey(self.txid.clone(), self.vout)
     }
+}
+
+#[derive(Debug, Clone)]
+pub struct Witness {
+    pub content: Vec<Vec<u8>>,
 }
 
 #[derive(Debug, Clone)]

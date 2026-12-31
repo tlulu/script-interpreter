@@ -1,7 +1,7 @@
 use sha2::{Digest, Sha256};
 use std::error::Error;
 use std::io::{Error as IoError, Read};
-use transaction::{Amount, CompactSize, Input, Output, Transaction, Txid};
+use transaction::{Amount, CompactSize, Input, Output, Transaction, Txid, Witness};
 
 mod encode;
 mod interpreter;
@@ -38,6 +38,12 @@ fn read_u32(bytes_slice: &mut &[u8]) -> Result<u32, IoError> {
     Ok(u32::from_le_bytes(buffer))
 }
 
+fn read_u8(bytes_slice: &mut &[u8]) -> Result<u8, IoError> {
+    let mut buffer = [0; 1];
+    bytes_slice.read(&mut buffer)?;
+    Ok(u8::from_le_bytes(buffer))
+}
+
 fn read_u64(bytes_slice: &mut &[u8]) -> Result<u64, IoError> {
     let mut buffer = [0; 8];
     bytes_slice.read(&mut buffer)?;
@@ -57,7 +63,7 @@ fn read_script(bytes_slice: &mut &[u8]) -> Result<Vec<u8>, IoError> {
     Ok(buffer)
 }
 
-fn hash_raw_transaction(transaction_bytes: &[u8]) -> Txid {
+pub(crate) fn hash_raw_transaction(transaction_bytes: &[u8]) -> Txid {
     let mut hasher = Sha256::new();
     hasher.update(transaction_bytes);
     let hash = hasher.finalize();
@@ -75,6 +81,56 @@ pub fn decode_to_tx(tx_hex: &str) -> Result<Transaction, Box<dyn Error>> {
     let version = read_u32(&mut bytes_slice)?;
 
     let input_count = read_compact_size(&mut bytes_slice)?.0;
+
+    if input_count == 0 {
+        // Transaction is segwit based on the marker field.
+        let flag = read_u8(&mut bytes_slice)?;
+
+        if flag != 0x01 {
+            // Return error
+            panic!("Unsupported flag {}", flag)
+        }
+
+        let input_count = read_compact_size(&mut bytes_slice)?.0;
+        let mut inputs: Vec<Input> = vec![];
+        for i in 0..input_count {
+            inputs.push(Input {
+                txid: read_txid(&mut bytes_slice)?,
+                vout: read_u32(&mut bytes_slice)?,
+                script_sig: read_script(&mut bytes_slice)?,
+                sequence: read_u32(&mut bytes_slice)?,
+                witness: Witness { content: vec![] },
+            });
+        }
+
+        let output_count = read_compact_size(&mut bytes_slice)?.0;
+        let mut outputs: Vec<Output> = vec![];
+        for i in 0..output_count {
+            outputs.push(Output {
+                amount: Amount(read_u64(&mut bytes_slice)?),
+                script_pubkey: read_script(&mut bytes_slice)?,
+            });
+        }
+
+        for i in 0..input_count {
+            let input = inputs.get_mut(i as usize).unwrap();
+            let stack_items_count = read_compact_size(&mut bytes_slice)?.0;
+            for s in 0..stack_items_count {
+                let script = read_script(&mut bytes_slice)?;
+                input.witness.content.push(script);
+            }
+        }
+
+        let lock_time = read_u32(&mut bytes_slice)?;
+        let tx = Transaction {
+            version: version,
+            inputs: inputs,
+            outputs: outputs,
+            lock_time: lock_time,
+        };
+        return Ok(tx);
+    }
+
     let mut inputs: Vec<Input> = vec![];
     for i in 0..input_count {
         inputs.push(Input {
@@ -82,6 +138,7 @@ pub fn decode_to_tx(tx_hex: &str) -> Result<Transaction, Box<dyn Error>> {
             vout: read_u32(&mut bytes_slice)?,
             script_sig: read_script(&mut bytes_slice)?,
             sequence: read_u32(&mut bytes_slice)?,
+            witness: Witness { content: vec![] },
         });
     }
 
@@ -95,14 +152,12 @@ pub fn decode_to_tx(tx_hex: &str) -> Result<Transaction, Box<dyn Error>> {
     }
 
     let lock_time = read_u32(&mut bytes_slice)?;
-    let txid = hash_raw_transaction(&tx_bytes);
 
     Ok(Transaction {
         version: version,
         inputs: inputs,
         outputs: outputs,
         lock_time: lock_time,
-        transaction_id: txid,
     })
 }
 
